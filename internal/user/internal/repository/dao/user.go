@@ -24,6 +24,8 @@ type UserDAO interface {
 	AddOrUpdateRoleBind(ctx context.Context, id int64, roleCodes []string) (int64, error)
 	Count(ctx context.Context) (int64, error)
 	UpdatePassword(ctx context.Context, id int64, password string) error
+	// DeleteUser 按 ID 删除用户，返回删除条数
+	DeleteUser(ctx context.Context, id int64) (int64, error)
 	FindByKeywords(ctx context.Context, offset, limit int64, keyword string) ([]User, error)
 	CountByKeywords(ctx context.Context, keyword string) (int64, error)
 	FindByDepartmentId(ctx context.Context, offset, limit int64, departmentId int64) ([]User, error)
@@ -259,6 +261,15 @@ func (dao *userDao) CountByKeywords(ctx context.Context, keyword string) (int64,
 	}
 
 	return count, nil
+}
+
+func (dao *userDao) DeleteUser(ctx context.Context, id int64) (int64, error) {
+	col := dao.db.Collection(UserCollection)
+	result, err := col.DeleteOne(ctx, bson.M{"id": id})
+	if err != nil {
+		return 0, fmt.Errorf("删除文档操作: %w", err)
+	}
+	return result.DeletedCount, nil
 }
 
 func (dao *userDao) UpdatePassword(ctx context.Context, id int64, password string) error {

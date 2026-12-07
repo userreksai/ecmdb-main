@@ -18,6 +18,8 @@ type UserRepository interface {
 	Total(ctx context.Context) (int64, error)
 	AddRoleBind(ctx context.Context, id int64, roleCodes []string) (int64, error)
 	UpdatePassword(ctx context.Context, id int64, password string) error
+	// DeleteUser 按 ID 删除用户，返回删除条数
+	DeleteUser(ctx context.Context, id int64) (int64, error)
 	FindByKeywords(ctx context.Context, offset, limit int64, keyword string) ([]domain.User, error)
 	TotalByKeywords(ctx context.Context, keyword string) (int64, error)
 	FindByDepartmentId(ctx context.Context, offset, limit int64, departmentId int64) ([]domain.User, error)
@@ -105,6 +107,10 @@ func (repo *userRepo) TotalByKeywords(ctx context.Context, keyword string) (int6
 
 func (repo *userRepo) UpdatePassword(ctx context.Context, id int64, password string) error {
 	return repo.dao.UpdatePassword(ctx, id, password)
+}
+
+func (repo *userRepo) DeleteUser(ctx context.Context, id int64) (int64, error) {
+	return repo.dao.DeleteUser(ctx, id)
 }
 
 func (repo *userRepo) FindById(ctx context.Context, id int64) (domain.User, error) {

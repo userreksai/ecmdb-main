@@ -26,6 +26,12 @@ type Service interface {
 	// FindOrCreateBySystem 查找或创建来自本系统的用户
 	FindOrCreateBySystem(ctx context.Context, user domain.User) (domain.User, error)
 
+	// ResetPassword 管理员重置系统用户的登录密码（LDAP 用户不支持）
+	ResetPassword(ctx context.Context, id int64, password string) error
+
+	// DeleteUser 删除用户并移除其角色绑定，返回删除条数
+	DeleteUser(ctx context.Context, id int64) (int64, error)
+
 	// ListUser 获取用户列表
 	ListUser(ctx context.Context, offset, limit int64) ([]domain.User, int64, error)
 

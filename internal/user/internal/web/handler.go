@@ -51,6 +51,9 @@ func (h *Handler) PrivateRoutes(server *gin.Engine) {
 	g.POST("/role/sync", ginx.Wrap(h.SyncUserRoleBindings))
 	g.POST("/list", ginx.WrapBody[Page](h.ListUser))
 	g.POST("/update", ginx.WrapBody[UpdateUserReq](h.UpdateUser))
+	// 管理员操作：重置密码、删除用户（处理函数内再次校验管理员身份）
+	g.POST("/password/reset", ginx.WrapBody[ResetPasswordReq](h.ResetPassword))
+	g.POST("/delete", ginx.WrapBody[DeleteUserReq](h.DeleteUser))
 	g.POST("/info", ginx.Wrap(h.GetUserInfo))
 	g.POST("/find/usernames", ginx.WrapBody[FindByUserNamesReq](h.FindByUsernames))
 	g.POST("/pipeline/department_id", ginx.Wrap(h.PipelineDepartmentId))

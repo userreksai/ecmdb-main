@@ -136,3 +136,15 @@ type SyncLdapUserReq struct {
 	FeishuInfo   FeishuInfo `json:"feishu_info"`
 	WechatInfo   WechatInfo `json:"wechat_info"`
 }
+
+// ResetPasswordReq 管理员重置用户密码
+type ResetPasswordReq struct {
+	Id         int64  `json:"id"`
+	Password   string `json:"password"`
+	RePassword string `json:"re_password"`
+}
+
+// DeleteUserReq 管理员删除用户
+type DeleteUserReq struct {
+	Id int64 `json:"id"`
+}
