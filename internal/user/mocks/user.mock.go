@@ -117,6 +117,45 @@ func (c *ServiceDeleteUserCall) DoAndReturn(f func(context.Context, int64) (int6
 	return c
 }
 
+// EffectiveRoleCodes mocks base method.
+func (m *MockService) EffectiveRoleCodes(ctx context.Context, u domain.User) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EffectiveRoleCodes", ctx, u)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// EffectiveRoleCodes indicates an expected call of EffectiveRoleCodes.
+func (mr *MockServiceMockRecorder) EffectiveRoleCodes(ctx, u any) *ServiceEffectiveRoleCodesCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EffectiveRoleCodes", reflect.TypeOf((*MockService)(nil).EffectiveRoleCodes), ctx, u)
+	return &ServiceEffectiveRoleCodesCall{Call: call}
+}
+
+// ServiceEffectiveRoleCodesCall wrap *gomock.Call
+type ServiceEffectiveRoleCodesCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *ServiceEffectiveRoleCodesCall) Return(arg0 []string, arg1 error) *ServiceEffectiveRoleCodesCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *ServiceEffectiveRoleCodesCall) Do(f func(context.Context, domain.User) ([]string, error)) *ServiceEffectiveRoleCodesCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *ServiceEffectiveRoleCodesCall) DoAndReturn(f func(context.Context, domain.User) ([]string, error)) *ServiceEffectiveRoleCodesCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // FindByDepartmentId mocks base method.
 func (m *MockService) FindByDepartmentId(ctx context.Context, offset, limit, departmentId int64) ([]domain.User, int64, error) {
 	m.ctrl.T.Helper()

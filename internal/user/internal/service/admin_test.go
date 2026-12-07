@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -144,6 +145,45 @@ func TestDeleteUser(t *testing.T) {
 			assert.Equal(t, int64(1), count)
 			assert.Equal(t, []int64{tc.id}, repo.deleted)
 			assert.Equal(t, []int64{tc.id}, pol.cleared, "删除后应移除该用户的全部角色绑定")
+		})
+	}
+}
+
+// rolesPolicy 模拟 Casbin 中的角色绑定
+type rolesPolicy struct {
+	policy.Service
+	roles []string
+	err   error
+}
+
+func (p rolesPolicy) GetRolesForUser(_ context.Context, _ int64) ([]string, error) {
+	return p.roles, p.err
+}
+
+func TestEffectiveRoleCodes(t *testing.T) {
+	testCases := []struct {
+		name      string
+		casbin    []string
+		casbinErr error
+		docRoles  []string
+		want      []string
+		wantErr   bool
+	}{
+		{name: "文档 role_codes 为空时以 Casbin 为准", casbin: []string{"admin"}, want: []string{"admin"}},
+		{name: "合并并去重", casbin: []string{"admin", "ops"}, docRoles: []string{"ops", "dev", ""}, want: []string{"admin", "ops", "dev"}},
+		{name: "两边都没有", want: []string{}},
+		{name: "Casbin 查询失败时返回文档中的值", casbinErr: errors.New("boom"), docRoles: []string{"dev"}, want: []string{"dev"}, wantErr: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &service{policySvc: rolesPolicy{roles: tc.casbin, err: tc.casbinErr}, logger: elog.DefaultLogger}
+			got, err := svc.EffectiveRoleCodes(context.Background(), domain.User{Id: 1, RoleCodes: tc.docRoles})
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }

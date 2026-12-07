@@ -32,6 +32,9 @@ type Service interface {
 	// DeleteUser 删除用户并移除其角色绑定，返回删除条数
 	DeleteUser(ctx context.Context, id int64) (int64, error)
 
+	// EffectiveRoleCodes 用户实际生效的角色编码：Casbin 中的角色并上用户文档里的 role_codes
+	EffectiveRoleCodes(ctx context.Context, u domain.User) ([]string, error)
+
 	// ListUser 获取用户列表
 	ListUser(ctx context.Context, offset, limit int64) ([]domain.User, int64, error)
 

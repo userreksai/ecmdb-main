@@ -507,8 +507,14 @@ func (h *Handler) GetUserInfo(ctx *gin.Context) (ginx.Result, error) {
 		return ginx.Result{}, err
 	}
 
+	// 返回实际生效的角色（以 Casbin 为准），前端据此判断管理员等身份；查询失败时退回文档中的值
+	vo := h.ToUserVo(user)
+	if roles, roleErr := h.svc.EffectiveRoleCodes(ctx, user); roleErr == nil {
+		vo.RoleCodes = roles
+	}
+
 	return ginx.Result{
-		Data: h.ToUserVo(user),
+		Data: vo,
 	}, nil
 }
 

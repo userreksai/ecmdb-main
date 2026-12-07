@@ -32,7 +32,12 @@ func (h *Handler) requireAdmin(ctx *gin.Context) (domain.User, error) {
 	if err != nil {
 		return domain.User{}, fmt.Errorf("查询当前用户失败: %w", err)
 	}
-	if !slice.Contains(current.RoleCodes, adminRoleCode) {
+	// 以 Casbin 中的角色为准（菜单、接口鉴权都用它），用户文档里的 role_codes 可能与之不同步
+	roles, err := h.svc.EffectiveRoleCodes(ctx, current)
+	if err != nil {
+		return current, fmt.Errorf("查询当前用户角色失败: %w", err)
+	}
+	if !slice.Contains(roles, adminRoleCode) {
 		return current, errNotAdmin
 	}
 	return current, nil

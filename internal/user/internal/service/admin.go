@@ -75,6 +75,29 @@ func (s *service) DeleteUser(ctx context.Context, id int64) (int64, error) {
 	return count, nil
 }
 
+// EffectiveRoleCodes 返回用户实际生效的角色编码。
+// 系统的菜单与接口鉴权都以 Casbin 中的角色为准；用户文档里的 role_codes 只是冗余字段，
+// 可能因历史数据或初始化方式与 Casbin 不同步，因此这里以 Casbin 为主并合并文档中的值（去重、保持顺序）。
+func (s *service) EffectiveRoleCodes(ctx context.Context, u domain.User) ([]string, error) {
+	casbinRoles, err := s.policySvc.GetRolesForUser(ctx, u.Id)
+	if err != nil {
+		return u.RoleCodes, fmt.Errorf("查询用户角色失败: %w", err)
+	}
+	seen := make(map[string]struct{}, len(casbinRoles)+len(u.RoleCodes))
+	roles := make([]string, 0, len(casbinRoles)+len(u.RoleCodes))
+	for _, code := range append(casbinRoles, u.RoleCodes...) {
+		if code == "" {
+			continue
+		}
+		if _, ok := seen[code]; ok {
+			continue
+		}
+		seen[code] = struct{}{}
+		roles = append(roles, code)
+	}
+	return roles, nil
+}
+
 func (s *service) findExisting(ctx context.Context, id int64) (domain.User, error) {
 	if id <= 0 {
 		return domain.User{}, ErrUserNotFound
