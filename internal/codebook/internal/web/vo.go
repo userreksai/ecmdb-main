@@ -41,6 +41,7 @@ type Codebook struct {
 	Code       string `json:"code"`
 	Language   string `json:"language"`
 	Secret     string `json:"secret"`
+	Version    int64  `json:"version"`
 }
 
 type RetrieveCodebooks struct {

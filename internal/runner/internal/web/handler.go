@@ -3,10 +3,15 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
 
 	"github.com/ecodeclub/ekit/slice"
 	"github.com/gin-gonic/gin"
 	"github.com/userreksai/ecmdb-main/internal/codebook"
+	"github.com/userreksai/ecmdb-main/internal/runner/internal/errs"
 	"github.com/userreksai/ecmdb-main/internal/runner/internal/domain"
 	"github.com/userreksai/ecmdb-main/internal/runner/internal/service"
 	"github.com/userreksai/ecmdb-main/internal/workflow"
@@ -53,7 +58,11 @@ func (h *Handler) Register(ctx *gin.Context, req RegisterRunnerReq) (ginx.Result
 	}
 
 	// 注册
-	_, err = h.svc.Create(ctx, h.toDomain(req))
+	runner, err := h.toDomain(req)
+	if err != nil {
+		return ginx.Result{Code: errs.ValidationError.Code, Msg: err.Error()}, nil
+	}
+	_, err = h.svc.Create(ctx, runner)
 	if err != nil {
 		return validationErrorResult, err
 	}
@@ -200,6 +209,9 @@ func (h *Handler) UpdateRunner(ctx *gin.Context, req UpdateRunnerReq) (ginx.Resu
 	// 注册
 	runner, err := h.toUpdateDomain(ctx, req)
 	if err != nil {
+		if errors.Is(err, errInvalidVariables) {
+			return ginx.Result{Code: errs.ValidationError.Code, Msg: err.Error()}, nil
+		}
 		return systemErrorResult, err
 	}
 
@@ -263,20 +275,24 @@ func (h *Handler) ListTags(ctx *gin.Context) (ginx.Result, error) {
 	}, nil
 }
 
-func (h *Handler) toDomain(req RegisterRunnerReq) domain.Runner {
+func (h *Handler) toDomain(req RegisterRunnerReq) (domain.Runner, error) {
+	vars, err := h.toVariablesDomain(req.Variables)
+	if err != nil {
+		return domain.Runner{}, err
+	}
 	r := domain.Runner{
 		Name:           req.Name,
 		CodebookSecret: req.CodebookSecret,
 		CodebookUid:    req.CodebookUid,
 		Tags:           req.Tags,
 		Kind:           domain.Kind(req.Kind),
-		Variables:      h.toVariablesDomain(req.Variables),
+		Variables:      vars,
 		Action:         domain.Action(REGISTER),
 		Target:         req.Target,
 		Handler:        req.Handler,
 	}
 
-	return r
+	return r, nil
 }
 
 func (h *Handler) toUpdateDomain(ctx context.Context, req UpdateRunnerReq) (domain.Runner, error) {
@@ -288,6 +304,10 @@ func (h *Handler) toUpdateDomain(ctx context.Context, req UpdateRunnerReq) (doma
 	oldVars := slice.ToMap(runner.Variables, func(element domain.Variables) string {
 		return element.Key
 	})
+	vars, err := h.toUpdateVariablesDomain(oldVars, req.Variables)
+	if err != nil {
+		return domain.Runner{}, err
+	}
 
 	r := domain.Runner{
 		Id:             req.Id,
@@ -296,7 +316,7 @@ func (h *Handler) toUpdateDomain(ctx context.Context, req UpdateRunnerReq) (doma
 		CodebookUid:    req.CodebookUid,
 		Tags:           req.Tags,
 		Kind:           domain.Kind(req.Kind),
-		Variables:      h.toUpdateVariablesDomain(oldVars, req.Variables),
+		Variables:      vars,
 		Action:         domain.Action(REGISTER),
 		Target:         req.Target,
 		Handler:        req.Handler,
@@ -305,49 +325,54 @@ func (h *Handler) toUpdateDomain(ctx context.Context, req UpdateRunnerReq) (doma
 	return r, nil
 }
 
-func (h *Handler) toUpdateVariablesDomain(oldVars map[string]domain.Variables, req []Variables) []domain.Variables {
-	return slice.Map(req, func(idx int, src Variables) domain.Variables {
-		value := src.Value
-		if src.Secret {
-			val, ok := oldVars[src.Key]
-			if ok && src.Value == "" {
-				value = val.Value
-			} else {
-				aesVal, err := h.crypto.Encrypt(src.Value)
-				if err != nil {
-					return domain.Variables{}
-				}
-				value = aesVal
-			}
-		}
+// errInvalidVariables 变量校验失败
+var errInvalidVariables = errors.New("变量不合法")
 
-		return domain.Variables{
-			Key:    src.Key,
-			Secret: src.Secret,
-			Value:  value,
+// variableKeyPattern 变量名需能作为环境变量 / Shell 变量使用
+var variableKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// toUpdateVariablesDomain 修改执行单元变量：敏感变量留空表示保持原值；加密失败直接报错，绝不以明文或空值落库。
+func (h *Handler) toUpdateVariablesDomain(oldVars map[string]domain.Variables, req []Variables) ([]domain.Variables, error) {
+	return h.buildVariables(req, func(src Variables) (string, bool) {
+		if old, ok := oldVars[src.Key]; ok && src.Secret && old.Secret && src.Value == "" {
+			return old.Value, true
 		}
+		return "", false
 	})
 }
 
-func (h *Handler) toVariablesDomain(req []Variables) []domain.Variables {
-	return slice.Map(req, func(idx int, src Variables) domain.Variables {
-		val := src.Value
+func (h *Handler) toVariablesDomain(req []Variables) ([]domain.Variables, error) {
+	return h.buildVariables(req, func(Variables) (string, bool) { return "", false })
+}
+
+func (h *Handler) buildVariables(req []Variables, keep func(Variables) (string, bool)) ([]domain.Variables, error) {
+	seen := make(map[string]struct{}, len(req))
+	out := make([]domain.Variables, 0, len(req))
+	for _, src := range req {
+		src.Key = strings.TrimSpace(src.Key)
+		if !variableKeyPattern.MatchString(src.Key) {
+			return nil, fmt.Errorf("%w：变量名 %q 只能包含字母、数字、下划线且不能以数字开头", errInvalidVariables, src.Key)
+		}
+		if _, dup := seen[src.Key]; dup {
+			return nil, fmt.Errorf("%w：变量名 %s 重复", errInvalidVariables, src.Key)
+		}
+		seen[src.Key] = struct{}{}
+
+		value := src.Value
 		if src.Secret {
-			// 如果加密失败就存储原始存储
-			aesVal, err := h.crypto.Encrypt(src.Value)
-			if err != nil {
-				return domain.Variables{}
+			if kept, ok := keep(src); ok {
+				value = kept
+			} else {
+				enc, err := h.crypto.Encrypt(src.Value)
+				if err != nil {
+					return nil, fmt.Errorf("加密敏感变量 %s 失败: %w", src.Key, err)
+				}
+				value = enc
 			}
-
-			val = aesVal
 		}
-
-		return domain.Variables{
-			Key:    src.Key,
-			Secret: src.Secret,
-			Value:  val,
-		}
-	})
+		out = append(out, domain.Variables{Key: src.Key, Secret: src.Secret, Value: value})
+	}
+	return out, nil
 }
 
 func (h *Handler) toRunnerVo(req domain.Runner) Runner {

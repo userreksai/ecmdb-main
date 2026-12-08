@@ -11,3 +11,8 @@ type Handler = web.Handler
 type Service = service.Service
 
 type Codebook = domain.Codebook
+
+var (
+	ErrCodebookInUse   = service.ErrCodebookInUse
+	ErrVersionNotFound = service.ErrVersionNotFound
+)

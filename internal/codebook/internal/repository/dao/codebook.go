@@ -2,6 +2,7 @@ package dao
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,6 +14,10 @@ import (
 
 const (
 	CodebookCollection = "c_codebook"
+	// CodebookRevisionCollection 代码模板历史版本：每次创建/修改代码都保存一份，执行时可按版本取用
+	CodebookRevisionCollection = "c_codebook_revision"
+	// runnerCollection 执行单元集合（runner 模块），删除代码模板前检查引用
+	runnerCollection = "c_runner"
 )
 
 // ErrDataNotFound 通用的数据没找到
@@ -28,6 +33,10 @@ type CodebookDAO interface {
 	FindBySecret(ctx context.Context, identifier string, secret string) (Codebook, error)
 	FindByUid(ctx context.Context, identifier string) (Codebook, error)
 	FindByUids(ctx context.Context, uids []string) ([]Codebook, error)
+	// FindRevision 查询代码模板的指定历史版本
+	FindRevision(ctx context.Context, codebookID, version int64) (CodebookRevision, error)
+	// CountRunnerRefs 统计引用该代码模板的执行单元数量
+	CountRunnerRefs(ctx context.Context, identifier string) (int64, error)
 }
 
 func NewCodebookDAO(db *mongox.Mongo) CodebookDAO {
@@ -72,10 +81,14 @@ func (dao *codebookDAO) CreateCodebook(ctx context.Context, c Codebook) (int64, 
 	col := dao.db.Collection(CodebookCollection)
 	now := time.Now()
 	c.Ctime, c.Utime = now.UnixMilli(), now.UnixMilli()
+	c.Version = 1
 
 	_, err := col.InsertOne(ctx, c)
 	if err != nil {
 		return 0, fmt.Errorf("插入数据错误: %w", err)
+	}
+	if err = dao.saveRevision(ctx, c); err != nil {
+		return 0, err
 	}
 
 	return c.Id, nil
@@ -130,23 +143,88 @@ func (dao *codebookDAO) Count(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
+// UpdateCodebook 修改代码模板。代码或语言变化时版本号 +1 并保存历史版本（乐观锁防止并发覆盖），
+// 正在执行或重试中的流程仍按固定的旧版本执行。
 func (dao *codebookDAO) UpdateCodebook(ctx context.Context, c Codebook) (int64, error) {
 	col := dao.db.Collection(CodebookCollection)
-	updateDoc := bson.M{
-		"$set": bson.M{
-			"name":  c.Name,
-			"code":  c.Code,
-			"owner": c.Owner,
-			"utime": time.Now().UnixMilli(),
-		},
+	current, err := dao.DetailCodebook(ctx, c.Id)
+	if err != nil {
+		return 0, err
 	}
-	filter := bson.M{"id": c.Id}
-	count, err := col.UpdateOne(ctx, filter, updateDoc)
+	now := time.Now().UnixMilli()
+	set := bson.M{
+		"name":  c.Name,
+		"code":  c.Code,
+		"owner": c.Owner,
+		"utime": now,
+	}
+	if c.Language != "" {
+		set["language"] = c.Language
+	} else {
+		c.Language = current.Language
+	}
+
+	codeChanged := current.Code != c.Code || current.Language != c.Language
+	if codeChanged {
+		if current.Version == 0 {
+			// 历史数据没有版本：先把修改前的内容存为版本 1
+			current.Version = 1
+			if err = dao.saveRevision(ctx, current); err != nil {
+				return 0, err
+			}
+		}
+		set["version"] = current.Version + 1
+	}
+
+	filter := bson.M{"id": c.Id, "utime": current.Utime}
+	result, err := col.UpdateOne(ctx, filter, bson.M{"$set": set})
 	if err != nil {
 		return 0, fmt.Errorf("修改文档操作: %w", err)
 	}
+	if result.MatchedCount == 0 {
+		return 0, ErrConcurrentUpdate
+	}
+	if codeChanged {
+		c.Identifier, c.Version, c.Ctime = current.Identifier, current.Version+1, now
+		if err = dao.saveRevision(ctx, c); err != nil {
+			return 0, err
+		}
+	}
+	return result.ModifiedCount, nil
+}
 
-	return count.ModifiedCount, nil
+func (dao *codebookDAO) saveRevision(ctx context.Context, c Codebook) error {
+	_, err := dao.db.Collection(CodebookRevisionCollection).UpdateOne(ctx,
+		bson.M{"codebook_id": c.Id, "version": c.Version},
+		bson.M{"$setOnInsert": CodebookRevision{
+			CodebookID: c.Id, Version: c.Version, Code: c.Code, Language: c.Language, Ctime: time.Now().UnixMilli(),
+		}},
+		options.Update().SetUpsert(true))
+	if err != nil {
+		return fmt.Errorf("保存代码模板历史版本失败: %w", err)
+	}
+	return nil
+}
+
+func (dao *codebookDAO) FindRevision(ctx context.Context, codebookID, version int64) (CodebookRevision, error) {
+	var r CodebookRevision
+	err := dao.db.Collection(CodebookRevisionCollection).
+		FindOne(ctx, bson.M{"codebook_id": codebookID, "version": version}).Decode(&r)
+	if err != nil {
+		return CodebookRevision{}, fmt.Errorf("查询代码模板 %d 版本 %d 失败: %w", codebookID, version, err)
+	}
+	return r, nil
+}
+
+func (dao *codebookDAO) CountRunnerRefs(ctx context.Context, identifier string) (int64, error) {
+	if identifier == "" {
+		return 0, nil
+	}
+	count, err := dao.db.Collection(runnerCollection).CountDocuments(ctx, bson.M{"codebook_uid": identifier})
+	if err != nil {
+		return 0, fmt.Errorf("统计执行单元引用失败: %w", err)
+	}
+	return count, nil
 }
 
 func (dao *codebookDAO) DeleteCodebook(ctx context.Context, id int64) (int64, error) {
@@ -182,6 +260,19 @@ type Codebook struct {
 	Code       string `bson:"code"`
 	Language   string `bson:"language"`
 	Secret     string `bson:"secret"` // 密钥信息
+	Version    int64  `bson:"version"` // 代码版本号，每次修改代码 +1；历史数据为 0
 	Ctime      int64  `bson:"ctime"`
 	Utime      int64  `bson:"utime"`
+}
+
+// ErrConcurrentUpdate 修改期间代码模板已被他人修改
+var ErrConcurrentUpdate = errors.New("代码模板已被他人修改，请刷新后重试")
+
+// CodebookRevision 代码模板历史版本
+type CodebookRevision struct {
+	CodebookID int64  `bson:"codebook_id"`
+	Version    int64  `bson:"version"`
+	Code       string `bson:"code"`
+	Language   string `bson:"language"`
+	Ctime      int64  `bson:"ctime"`
 }

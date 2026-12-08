@@ -132,7 +132,14 @@ func (fakeCodebooks) FindByUid(_ context.Context, uid string) (codebook.Codebook
 	if uid != "cb-deploy" {
 		return codebook.Codebook{}, errors.New("not found")
 	}
-	return codebook.Codebook{Id: 42, Identifier: "cb-deploy", Code: "echo hi", Language: "shell"}, nil
+	return codebook.Codebook{Id: 42, Identifier: "cb-deploy", Code: "echo hi", Language: "shell", Version: 3}, nil
+}
+
+func (fakeCodebooks) ResolveVersion(_ context.Context, uid string, version int64) (codebook.Codebook, error) {
+	if version != 2 {
+		return codebook.Codebook{}, codebook.ErrVersionNotFound
+	}
+	return codebook.Codebook{Id: 42, Identifier: uid, Code: "echo old", Language: "shell", Version: 2}, nil
 }
 
 type fakeCrypto struct{}
@@ -167,6 +174,17 @@ func TestRunnerServer(t *testing.T) {
 		}
 		assert.Equal(t, "s3cr3t", got["TOKEN"])
 		assert.Equal(t, "prod", got["ENV"])
+		assert.Equal(t, int64(3), exec.GetCodebookVersion(), "未指定版本时返回当前版本号，供调用方固定")
+	})
+
+	t.Run("指定版本时返回该版本的代码", func(t *testing.T) {
+		resp, err := srv.ResolveExecution(ctx, &runnerv1.ResolveExecutionRequest{RunnerId: 7, CodebookVersion: 2})
+		require.NoError(t, err)
+		assert.Equal(t, "echo old", resp.GetExecution().GetCode())
+		assert.Equal(t, int64(2), resp.GetExecution().GetCodebookVersion())
+
+		_, err = srv.ResolveExecution(ctx, &runnerv1.ResolveExecutionRequest{RunnerId: 7, CodebookVersion: 9})
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err), "版本不存在时明确失败，不静默使用最新代码")
 	})
 
 	testCases := []struct {

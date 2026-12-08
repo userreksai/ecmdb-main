@@ -19,6 +19,8 @@ type CodebookRepository interface {
 	FindBySecret(ctx context.Context, identifier string, secret string) (domain.Codebook, error)
 	FindByUid(ctx context.Context, identifier string) (domain.Codebook, error)
 	FindByUids(ctx context.Context, uids []string) ([]domain.Codebook, error)
+	FindRevision(ctx context.Context, codebookID, version int64) (domain.CodebookRevision, error)
+	CountRunnerRefs(ctx context.Context, identifier string) (int64, error)
 }
 
 func NewCodebookRepository(dao dao.CodebookDAO) CodebookRepository {
@@ -97,5 +99,17 @@ func (repo *codebookRepository) toDomain(req dao.Codebook) domain.Codebook {
 		Language:   req.Language,
 		Secret:     req.Secret,
 		Identifier: req.Identifier,
+		Version:    req.Version,
 	}
+}
+
+func (repo *codebookRepository) FindRevision(ctx context.Context, codebookID, version int64) (domain.CodebookRevision, error) {
+	r, err := repo.dao.FindRevision(ctx, codebookID, version)
+	return domain.CodebookRevision{
+		CodebookID: r.CodebookID, Version: r.Version, Code: r.Code, Language: r.Language, Ctime: r.Ctime,
+	}, err
+}
+
+func (repo *codebookRepository) CountRunnerRefs(ctx context.Context, identifier string) (int64, error) {
+	return repo.dao.CountRunnerRefs(ctx, identifier)
 }

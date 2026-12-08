@@ -61,6 +61,12 @@ func (s *RunnerServer) ResolveExecution(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
+	if v := req.GetCodebookVersion(); v > 0 && v != cb.Version {
+		// 固定版本：重试与重入使用首次执行时的代码，避免执行中途脚本被修改导致前后不一致
+		if cb, err = s.codebooks.ResolveVersion(ctx, r.CodebookUid, v); err != nil {
+			return nil, status.Errorf(codes.FailedPrecondition, "执行单元 %d 的代码模板版本 %d 不存在: %v", r.Id, v, err)
+		}
+	}
 	vars := make([]*runnerv1.Variable, 0, len(r.Variables))
 	for _, v := range r.Variables {
 		value := v.Value
@@ -73,6 +79,7 @@ func (s *RunnerServer) ResolveExecution(ctx context.Context,
 	}
 	return &runnerv1.ResolveExecutionResponse{Execution: &runnerv1.RunnerExecution{
 		Runner: toProtoRunner(r, cb.Id), Code: cb.Code, Language: cb.Language, Variables: vars,
+		CodebookVersion: cb.Version,
 	}}, nil
 }
 

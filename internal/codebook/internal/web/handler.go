@@ -1,9 +1,12 @@
 package web
 
 import (
+	"errors"
+
 	"github.com/ecodeclub/ekit/slice"
 	"github.com/gin-gonic/gin"
 	"github.com/userreksai/ecmdb-main/internal/codebook/internal/domain"
+	"github.com/userreksai/ecmdb-main/internal/codebook/internal/repository/dao"
 	"github.com/userreksai/ecmdb-main/internal/codebook/internal/service"
 	"github.com/userreksai/ecmdb-main/pkg/ginx"
 )
@@ -69,6 +72,9 @@ func (h *Handler) ListCodebook(ctx *gin.Context, req ListCodebookReq) (ginx.Resu
 func (h *Handler) UpdateCodebook(ctx *gin.Context, req UpdateCodebookReq) (ginx.Result, error) {
 	t, err := h.svc.UpdateCodebook(ctx, h.toUpdateDomain(req))
 	if err != nil {
+		if errors.Is(err, dao.ErrConcurrentUpdate) {
+			return ginx.Result{Code: 409001, Msg: err.Error()}, nil
+		}
 		return systemErrorResult, err
 	}
 
@@ -80,6 +86,9 @@ func (h *Handler) UpdateCodebook(ctx *gin.Context, req UpdateCodebookReq) (ginx.
 func (h *Handler) DeleteCodebook(ctx *gin.Context, req DeleteCodebookReq) (ginx.Result, error) {
 	count, err := h.svc.DeleteCodebook(ctx, req.Id)
 	if err != nil {
+		if errors.Is(err, service.ErrCodebookInUse) {
+			return ginx.Result{Code: 400001, Msg: err.Error()}, nil
+		}
 		return systemErrorResult, err
 	}
 	return ginx.Result{
@@ -116,5 +125,6 @@ func (h *Handler) toCodebookVo(req domain.Codebook) Codebook {
 		Language:   req.Language,
 		Secret:     req.Secret,
 		Identifier: req.Identifier,
+		Version:    req.Version,
 	}
 }

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/userreksai/ecmdb-main/internal/codebook/internal/domain"
 	"github.com/userreksai/ecmdb-main/internal/codebook/internal/repository"
@@ -18,6 +19,8 @@ type Service interface {
 	ValidationSecret(ctx context.Context, identifier string, secret string) (bool, error)
 	FindByUid(ctx context.Context, identifier string) (domain.Codebook, error)
 	FindByUids(ctx context.Context, uids []string) ([]domain.Codebook, error)
+	// ResolveVersion 返回指定版本的代码模板（version <= 0 表示当前版本），用于执行时固定版本
+	ResolveVersion(ctx context.Context, identifier string, version int64) (domain.Codebook, error)
 }
 
 type service struct {
@@ -83,5 +86,39 @@ func (s *service) UpdateCodebook(ctx context.Context, req domain.Codebook) (int6
 }
 
 func (s *service) DeleteCodebook(ctx context.Context, id int64) (int64, error) {
+	cb, err := s.repo.DetailCodebook(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	refs, err := s.repo.CountRunnerRefs(ctx, cb.Identifier)
+	if err != nil {
+		return 0, err
+	}
+	if refs > 0 {
+		return 0, fmt.Errorf("%w：仍有 %d 个执行单元引用，请先解除引用", ErrCodebookInUse, refs)
+	}
 	return s.repo.DeleteCodebook(ctx, id)
 }
+
+func (s *service) ResolveVersion(ctx context.Context, identifier string, version int64) (domain.Codebook, error) {
+	cb, err := s.repo.FindByUid(ctx, identifier)
+	if err != nil {
+		return domain.Codebook{}, err
+	}
+	if version <= 0 || version == cb.Version {
+		return cb, nil
+	}
+	rev, err := s.repo.FindRevision(ctx, cb.Id, version)
+	if err != nil {
+		return domain.Codebook{}, fmt.Errorf("%w: %v", ErrVersionNotFound, err)
+	}
+	cb.Code, cb.Language, cb.Version = rev.Code, rev.Language, rev.Version
+	return cb, nil
+}
+
+var (
+	// ErrCodebookInUse 代码模板仍被执行单元引用
+	ErrCodebookInUse = errors.New("代码模板正在被使用，不能删除")
+	// ErrVersionNotFound 指定的代码模板版本不存在
+	ErrVersionNotFound = errors.New("代码模板版本不存在")
+)
