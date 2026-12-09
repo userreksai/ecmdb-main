@@ -13,7 +13,7 @@ import (
 type Service interface {
 	CreateCodebook(ctx context.Context, req domain.Codebook) (int64, error)
 	DetailCodebook(ctx context.Context, id int64) (domain.Codebook, error)
-	ListCodebook(ctx context.Context, offset, limit int64) ([]domain.Codebook, int64, error)
+	ListCodebook(ctx context.Context, filter domain.ListFilter, offset, limit int64) ([]domain.Codebook, int64, error)
 	UpdateCodebook(ctx context.Context, req domain.Codebook) (int64, error)
 	DeleteCodebook(ctx context.Context, id int64) (int64, error)
 	ValidationSecret(ctx context.Context, identifier string, secret string) (bool, error)
@@ -51,6 +51,10 @@ func NewService(repo repository.CodebookRepository) Service {
 }
 
 func (s *service) CreateCodebook(ctx context.Context, req domain.Codebook) (int64, error) {
+	req, err := req.Normalize()
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrInvalidCodebook, err)
+	}
 	return s.repo.CreateCodebook(ctx, req)
 }
 
@@ -58,7 +62,7 @@ func (s *service) DetailCodebook(ctx context.Context, id int64) (domain.Codebook
 	return s.repo.DetailCodebook(ctx, id)
 }
 
-func (s *service) ListCodebook(ctx context.Context, offset, limit int64) ([]domain.Codebook, int64, error) {
+func (s *service) ListCodebook(ctx context.Context, filter domain.ListFilter, offset, limit int64) ([]domain.Codebook, int64, error) {
 	var (
 		eg    errgroup.Group
 		ts    []domain.Codebook
@@ -66,13 +70,13 @@ func (s *service) ListCodebook(ctx context.Context, offset, limit int64) ([]doma
 	)
 	eg.Go(func() error {
 		var err error
-		ts, err = s.repo.ListCodebook(ctx, offset, limit)
+		ts, err = s.repo.ListCodebook(ctx, filter, offset, limit)
 		return err
 	})
 
 	eg.Go(func() error {
 		var err error
-		total, err = s.repo.Total(ctx)
+		total, err = s.repo.Total(ctx, filter)
 		return err
 	})
 	if err := eg.Wait(); err != nil {
@@ -82,6 +86,10 @@ func (s *service) ListCodebook(ctx context.Context, offset, limit int64) ([]doma
 }
 
 func (s *service) UpdateCodebook(ctx context.Context, req domain.Codebook) (int64, error) {
+	req, err := req.Normalize()
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrInvalidCodebook, err)
+	}
 	return s.repo.UpdateCodebook(ctx, req)
 }
 
@@ -121,4 +129,6 @@ var (
 	ErrCodebookInUse = errors.New("代码模板正在被使用，不能删除")
 	// ErrVersionNotFound 指定的代码模板版本不存在
 	ErrVersionNotFound = errors.New("代码模板版本不存在")
+	// ErrInvalidCodebook 描述、标签或参数声明不合法
+	ErrInvalidCodebook = errors.New("代码模板配置不合法")
 )

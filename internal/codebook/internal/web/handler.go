@@ -33,6 +33,9 @@ func (h *Handler) PrivateRoutes(server *gin.Engine) {
 func (h *Handler) CreateCodebook(ctx *gin.Context, req CreateCodebookReq) (ginx.Result, error) {
 	t, err := h.svc.CreateCodebook(ctx, h.toDomain(req))
 	if err != nil {
+		if errors.Is(err, service.ErrInvalidCodebook) {
+			return ginx.Result{Code: 400001, Msg: err.Error()}, nil
+		}
 		return systemErrorResult, err
 	}
 
@@ -53,7 +56,7 @@ func (h *Handler) DetailCodebook(ctx *gin.Context, req DetailCodebookReq) (ginx.
 }
 
 func (h *Handler) ListCodebook(ctx *gin.Context, req ListCodebookReq) (ginx.Result, error) {
-	rts, total, err := h.svc.ListCodebook(ctx, req.Offset, req.Limit)
+	rts, total, err := h.svc.ListCodebook(ctx, domain.ListFilter{Keyword: req.Keyword, Tag: req.Tag}, req.Offset, req.Limit)
 	if err != nil {
 		return systemErrorResult, err
 	}
@@ -74,6 +77,9 @@ func (h *Handler) UpdateCodebook(ctx *gin.Context, req UpdateCodebookReq) (ginx.
 	if err != nil {
 		if errors.Is(err, dao.ErrConcurrentUpdate) {
 			return ginx.Result{Code: 409001, Msg: err.Error()}, nil
+		}
+		if errors.Is(err, service.ErrInvalidCodebook) {
+			return ginx.Result{Code: 400001, Msg: err.Error()}, nil
 		}
 		return systemErrorResult, err
 	}
@@ -98,21 +104,29 @@ func (h *Handler) DeleteCodebook(ctx *gin.Context, req DeleteCodebookReq) (ginx.
 
 func (h *Handler) toDomain(req CreateCodebookReq) domain.Codebook {
 	return domain.Codebook{
-		Name:       req.Name,
-		Owner:      req.Owner,
-		Code:       req.Code,
-		Language:   req.Language,
-		Identifier: req.Identifier,
+		Name:        req.Name,
+		Owner:       req.Owner,
+		Code:        req.Code,
+		Language:    req.Language,
+		Identifier:  req.Identifier,
+		Description: req.Description,
+		Tags:        req.Tags,
+		Inputs:      toParamDomains(req.Inputs),
+		Outputs:     toParamDomains(req.Outputs),
 	}
 }
 
 func (h *Handler) toUpdateDomain(req UpdateCodebookReq) domain.Codebook {
 	return domain.Codebook{
-		Id:       req.Id,
-		Name:     req.Name,
-		Owner:    req.Owner,
-		Code:     req.Code,
-		Language: req.Language,
+		Id:          req.Id,
+		Name:        req.Name,
+		Owner:       req.Owner,
+		Code:        req.Code,
+		Language:    req.Language,
+		Description: req.Description,
+		Tags:        req.Tags,
+		Inputs:      toParamDomains(req.Inputs),
+		Outputs:     toParamDomains(req.Outputs),
 	}
 }
 
@@ -126,5 +140,28 @@ func (h *Handler) toCodebookVo(req domain.Codebook) Codebook {
 		Secret:     req.Secret,
 		Identifier: req.Identifier,
 		Version:    req.Version,
+		CodebookMeta: CodebookMeta{
+			Description: req.Description,
+			Tags:        req.Tags,
+			Inputs:      toParamVOs(req.Inputs),
+			Outputs:     toParamVOs(req.Outputs),
+		},
 	}
+}
+
+func toParamDomains(params []Param) []domain.Param {
+	return slice.Map(params, func(_ int, p Param) domain.Param {
+		return domain.Param{Name: p.Name, Label: p.Label, Type: domain.ParamType(p.Type), Required: p.Required,
+			Default: p.Default, Description: p.Description}
+	})
+}
+
+// toParamVOs 历史数据没有声明时返回空数组而不是 null，前端无需判空
+func toParamVOs(params []domain.Param) []Param {
+	result := make([]Param, 0, len(params))
+	for _, p := range params {
+		result = append(result, Param{Name: p.Name, Label: p.Label, Type: string(p.Type), Required: p.Required,
+			Default: p.Default, Description: p.Description})
+	}
+	return result
 }

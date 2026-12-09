@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/userreksai/ecmdb-main/pkg/mongox"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -26,8 +29,8 @@ var ErrDataNotFound = mongo.ErrNoDocuments
 type CodebookDAO interface {
 	CreateCodebook(ctx context.Context, c Codebook) (int64, error)
 	DetailCodebook(ctx context.Context, id int64) (Codebook, error)
-	ListCodebook(ctx context.Context, offset, limit int64) ([]Codebook, error)
-	Count(ctx context.Context) (int64, error)
+	ListCodebook(ctx context.Context, filter ListFilter, offset, limit int64) ([]Codebook, error)
+	Count(ctx context.Context, filter ListFilter) (int64, error)
 	UpdateCodebook(ctx context.Context, c Codebook) (int64, error)
 	DeleteCodebook(ctx context.Context, id int64) (int64, error)
 	FindBySecret(ctx context.Context, identifier string, secret string) (Codebook, error)
@@ -106,9 +109,9 @@ func (dao *codebookDAO) DetailCodebook(ctx context.Context, id int64) (Codebook,
 	return t, nil
 }
 
-func (dao *codebookDAO) ListCodebook(ctx context.Context, offset, limit int64) ([]Codebook, error) {
+func (dao *codebookDAO) ListCodebook(ctx context.Context, f ListFilter, offset, limit int64) ([]Codebook, error) {
 	col := dao.db.Collection(CodebookCollection)
-	filter := bson.M{}
+	filter := f.toBson()
 	opts := &options.FindOptions{
 		Sort:  bson.D{{Key: "ctime", Value: -1}},
 		Limit: &limit,
@@ -131,9 +134,9 @@ func (dao *codebookDAO) ListCodebook(ctx context.Context, offset, limit int64) (
 	return result, nil
 }
 
-func (dao *codebookDAO) Count(ctx context.Context) (int64, error) {
+func (dao *codebookDAO) Count(ctx context.Context, f ListFilter) (int64, error) {
 	col := dao.db.Collection(CodebookCollection)
-	filer := bson.M{}
+	filer := f.toBson()
 
 	count, err := col.CountDocuments(ctx, filer)
 	if err != nil {
@@ -153,10 +156,14 @@ func (dao *codebookDAO) UpdateCodebook(ctx context.Context, c Codebook) (int64, 
 	}
 	now := time.Now().UnixMilli()
 	set := bson.M{
-		"name":  c.Name,
-		"code":  c.Code,
-		"owner": c.Owner,
-		"utime": now,
+		"name":        c.Name,
+		"code":        c.Code,
+		"owner":       c.Owner,
+		"utime":       now,
+		"description": c.Description,
+		"tags":        c.Tags,
+		"inputs":      c.Inputs,
+		"outputs":     c.Outputs,
 	}
 	if c.Language != "" {
 		set["language"] = c.Language
@@ -253,16 +260,49 @@ func (dao *codebookDAO) FindBySecret(ctx context.Context, identifier string, sec
 }
 
 type Codebook struct {
-	Id         int64  `bson:"id"`
-	Name       string `bson:"name"`
-	Owner      string `bson:"owner"`
-	Identifier string `bson:"identifier"` // 唯一标识
-	Code       string `bson:"code"`
-	Language   string `bson:"language"`
-	Secret     string `bson:"secret"` // 密钥信息
-	Version    int64  `bson:"version"` // 代码版本号，每次修改代码 +1；历史数据为 0
-	Ctime      int64  `bson:"ctime"`
-	Utime      int64  `bson:"utime"`
+	Id          int64    `bson:"id"`
+	Name        string   `bson:"name"`
+	Owner       string   `bson:"owner"`
+	Identifier  string   `bson:"identifier"` // 唯一标识
+	Code        string   `bson:"code"`
+	Language    string   `bson:"language"`
+	Secret      string   `bson:"secret"`  // 密钥信息
+	Version     int64    `bson:"version"` // 代码版本号，每次修改代码 +1；历史数据为 0
+	Description string   `bson:"description"`
+	Tags        []string `bson:"tags"`
+	Inputs      []Param  `bson:"inputs"`
+	Outputs     []Param  `bson:"outputs"`
+	Ctime       int64    `bson:"ctime"`
+	Utime       int64    `bson:"utime"`
+}
+
+// Param 脚本入参 / 出参声明
+type Param struct {
+	Name        string `bson:"name"`
+	Label       string `bson:"label"`
+	Type        string `bson:"type"`
+	Required    bool   `bson:"required"`
+	Default     string `bson:"default"`
+	Description string `bson:"description"`
+}
+
+// ListFilter 脚本列表筛选条件
+type ListFilter struct {
+	Keyword string
+	Tag     string
+}
+
+// toBson 关键字按名称 / 唯一标识做不区分大小写的模糊匹配（转义正则元字符，防止注入与回溯），标签精确匹配
+func (f ListFilter) toBson() bson.M {
+	filter := bson.M{}
+	if kw := strings.TrimSpace(f.Keyword); kw != "" {
+		pattern := primitive.Regex{Pattern: regexp.QuoteMeta(kw), Options: "i"}
+		filter["$or"] = bson.A{bson.M{"name": pattern}, bson.M{"identifier": pattern}}
+	}
+	if tag := strings.TrimSpace(f.Tag); tag != "" {
+		filter["tags"] = tag
+	}
+	return filter
 }
 
 // ErrConcurrentUpdate 修改期间代码模板已被他人修改

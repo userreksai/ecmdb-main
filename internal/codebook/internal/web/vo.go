@@ -6,6 +6,25 @@ type CreateCodebookReq struct {
 	Code       string `json:"code"`
 	Language   string `json:"language"`
 	Identifier string `json:"identifier"`
+	CodebookMeta
+}
+
+// CodebookMeta 脚本的描述、分类标签与入参 / 出参声明
+type CodebookMeta struct {
+	Description string   `json:"description"`
+	Tags        []string `json:"tags"`
+	Inputs      []Param  `json:"inputs"`
+	Outputs     []Param  `json:"outputs"`
+}
+
+// Param 脚本入参 / 出参声明
+type Param struct {
+	Name        string `json:"name"`
+	Label       string `json:"label"`
+	Type        string `json:"type"`
+	Required    bool   `json:"required"`
+	Default     string `json:"default"`
+	Description string `json:"description"`
 }
 
 type DetailCodebookReq struct {
@@ -18,6 +37,7 @@ type UpdateCodebookReq struct {
 	Owner    string `json:"owner"`
 	Code     string `json:"code"`
 	Language string `json:"language"`
+	CodebookMeta
 }
 
 type DeleteCodebookReq struct {
@@ -31,6 +51,10 @@ type Page struct {
 
 type ListCodebookReq struct {
 	Page
+	// Keyword 按名称 / 唯一标识模糊搜索
+	Keyword string `json:"keyword,omitempty"`
+	// Tag 按标签筛选
+	Tag string `json:"tag,omitempty"`
 }
 
 type Codebook struct {
@@ -42,6 +66,7 @@ type Codebook struct {
 	Language   string `json:"language"`
 	Secret     string `json:"secret"`
 	Version    int64  `json:"version"`
+	CodebookMeta
 }
 
 type RetrieveCodebooks struct {
